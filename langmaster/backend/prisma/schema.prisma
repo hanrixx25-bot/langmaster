@@ -1,0 +1,206 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Users & Auth ----------
+
+enum Role {
+  STUDENT
+  MODERATOR
+  ADMIN
+}
+
+model User {
+  id                String    @id @default(uuid())
+  email             String    @unique
+  passwordHash      String
+  displayName       String
+  avatarUrl         String?
+  role              Role      @default(STUDENT)
+  emailVerified     Boolean   @default(false)
+  emailVerifyToken  String?
+  resetToken        String?
+  resetTokenExpires DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  refreshTokens     RefreshToken[]
+  progress          UserLanguageProgress[]
+  flashcardReviews  FlashcardReview[]
+  quizAttempts      QuizAttempt[]
+  certificates      Certificate[]
+  bookmarks         Bookmark[]
+  streak            Streak?
+
+  @@index([email])
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  revoked   Boolean  @default(false)
+
+  @@index([userId])
+}
+
+// ---------- Languages & Courses ----------
+
+model Language {
+  id        String   @id @default(uuid())
+  code      String   @unique // "en", "ko", "ja", "zh", "fr", "ky", "de", "es", "tr", "ar", "ru"
+  name      String
+  flagEmoji String
+  courses   Course[]
+  words     Word[]
+}
+
+enum CefrLevel {
+  A1
+  A2
+  B1
+  B2
+  C1
+  C2
+}
+
+model Course {
+  id         String    @id @default(uuid())
+  languageId String
+  language   Language  @relation(fields: [languageId], references: [id])
+  level      CefrLevel
+  title      String
+  description String
+  order      Int
+  lessons    Lesson[]
+
+  @@unique([languageId, level])
+}
+
+model Lesson {
+  id          String   @id @default(uuid())
+  courseId    String
+  course      Course   @relation(fields: [courseId], references: [id])
+  title       String
+  order       Int
+  type        String   // "grammar" | "vocabulary" | "listening" | "reading" | "writing" | "speaking"
+  content     Json     // structured lesson body: explanation blocks, examples, media refs
+  exercises   Exercise[]
+  bookmarks   Bookmark[]
+
+  @@index([courseId])
+}
+
+model Exercise {
+  id         String   @id @default(uuid())
+  lessonId   String
+  lesson     Lesson   @relation(fields: [lessonId], references: [id])
+  type       String   // "multiple_choice" | "fill_blank" | "matching" | "typing" | "listening"
+  prompt     String
+  data       Json     // options, correct answer(s), audio ref, etc.
+  order      Int
+}
+
+// ---------- Vocabulary / Flashcards (SM-2 spaced repetition) ----------
+
+model Word {
+  id         String   @id @default(uuid())
+  languageId String
+  language   Language @relation(fields: [languageId], references: [id])
+  term       String
+  translation String
+  ipa        String?
+  audioUrl   String?
+  exampleSentence String?
+  exampleTranslation String?
+  synonyms   String[]
+  antonyms   String[]
+  tags       String[]
+
+  reviews    FlashcardReview[]
+
+  @@index([languageId])
+}
+
+model FlashcardReview {
+  id            String   @id @default(uuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id])
+  wordId        String
+  word          Word     @relation(fields: [wordId], references: [id])
+  // SM-2 state
+  easeFactor    Float    @default(2.5)
+  intervalDays  Int      @default(0)
+  repetitions   Int      @default(0)
+  dueAt         DateTime @default(now())
+  lastReviewedAt DateTime?
+
+  @@unique([userId, wordId])
+  @@index([userId, dueAt])
+}
+
+// ---------- Quizzes ----------
+
+model QuizAttempt {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  lessonId   String
+  score      Int
+  maxScore   Int
+  answers    Json
+  completedAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// ---------- Progress / Gamification ----------
+
+model UserLanguageProgress {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id])
+  languageId  String
+  xp          Int      @default(0)
+  level       Int      @default(1)
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, languageId])
+}
+
+model Streak {
+  id            String   @id @default(uuid())
+  userId        String   @unique
+  user          User     @relation(fields: [userId], references: [id])
+  currentStreak Int      @default(0)
+  longestStreak Int      @default(0)
+  lastActiveDate DateTime?
+}
+
+model Bookmark {
+  id       String @id @default(uuid())
+  userId   String
+  user     User   @relation(fields: [userId], references: [id])
+  lessonId String
+  lesson   Lesson @relation(fields: [lessonId], references: [id])
+
+  @@unique([userId, lessonId])
+}
+
+model Certificate {
+  id             String   @id @default(uuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id])
+  languageCode   String
+  level          CefrLevel
+  certificateId  String   @unique // public verification code
+  issuedAt       DateTime @default(now())
+}
